@@ -210,7 +210,7 @@ for col, (label, key) in zip(st.columns(len(kpis)), kpis, strict=True):
     delta = None
     if bench_m is not None and key in ("cagr", "sharpe", "max_drawdown", "volatility"):
         delta = f"vs {format_value(key, bench_m[key])} benchmark"
-    col.metric(label, format_value(key, m[key]), delta, delta_color="off")
+    col.metric(label, format_value(key, m[key]), delta, delta_color="off", delta_arrow="off")
 
 tab_overview, tab_trades, tab_metrics = st.tabs(["Charts", "Trades", "All metrics"])
 

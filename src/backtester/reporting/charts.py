@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
 from matplotlib.figure import Figure
-from matplotlib.ticker import FuncFormatter, PercentFormatter
+from matplotlib.ticker import FuncFormatter, LogLocator, PercentFormatter
 
 from backtester.analytics.metrics import drawdown_series
 from backtester.engine.backtest import BacktestResult
@@ -100,15 +100,23 @@ def plot_equity(
 
 
 def plot_equity_comparison(
-    results: dict[str, BacktestResult], title: str = "Strategy comparison"
+    results: dict[str, BacktestResult], title: str = "Strategy comparison", log: bool = False
 ) -> Figure:
-    """Several equity curves on one axis (growth of $1), colours in fixed slot order."""
+    """Several equity curves on one axis (growth of $1), colours in fixed slot order.
+
+    ``log=True`` uses a logarithmic y-axis, on which equal *percentage* moves have
+    equal heights - the honest scale when one curve compounds far above the rest.
+    """
     fig, ax = plt.subplots(figsize=(10, 4.5))
     for (name, res), color in zip(results.items(), SERIES_COLORS, strict=False):
         curve = res.equity_curve / res.initial_capital
         ax.plot(curve.index, curve.values, color=color, linewidth=2, label=name)
         if len(results) <= 4:
             _label_line_end(ax, curve, f"{curve.iloc[-1]:.2f}x", color)
+    if log:
+        ax.set_yscale("log")
+        ax.yaxis.set_major_locator(LogLocator(base=10, subs=(1.0, 2.0, 5.0)))
+        ax.yaxis.set_minor_formatter(FuncFormatter(lambda v, _: ""))
     ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f"{v:.1f}x"))
     ax.set_title(title, loc="left", fontsize=11)
     ax.legend(frameon=False, loc="upper left", fontsize=9)
