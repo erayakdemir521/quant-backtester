@@ -102,6 +102,46 @@ def test_view_is_restricted_and_returns_copies(bars) -> None:
     assert len(view.history("AAA", lookback=3)) == 3
 
 
+SMALL_PARAMS = {
+    "sma_crossover": {"fast": 5, "slow": 20},
+    "momentum": {"lookback": 20, "top_n": 1, "skip": 2},
+    "mean_reversion": {"rsi_period": 5},
+    "ml_gbm": {"train_window": 60, "retrain_every": 20, "n_estimators": 10, "horizon": 2},
+    "buy_and_hold": {},
+}
+
+
+@pytest.mark.parametrize("name", sorted(SMALL_PARAMS))
+def test_divergent_futures_do_not_change_past_decisions(name: str) -> None:
+    """Two worlds share the same past and differ only after day T.
+
+    If a strategy (or the engine) used any future information, its fills up to
+    T would differ between the two worlds. They must be identical.
+    """
+    from backtester.strategies import STRATEGIES, create_strategy
+
+    assert set(SMALL_PARAMS) == set(STRATEGIES)  # every registered strategy is covered
+    n, cut = 260, 180
+    world_a = {t: make_bars(random_walk(n, seed=i, vol=0.02)) for i, t in enumerate(["A", "B"])}
+    world_b = {}
+    for t, df in world_a.items():
+        alt = df.copy()
+        alt.iloc[cut + 1 :, :4] *= np.linspace(1.5, 3.0, n - cut - 1)[:, None]  # wild future
+        world_b[t] = alt
+    t_cut = world_a["A"].index[cut]
+
+    def fills_until_cut(world):
+        res = Backtest(world, create_strategy(name, ["A", "B"], **SMALL_PARAMS[name])).run()
+        # Orders decided on or before T (their fills land on T+1 at the latest).
+        return res.fills[res.fills["order_timestamp"] <= t_cut].reset_index(drop=True)
+
+    a, b = fills_until_cut(world_a), fills_until_cut(world_b)
+    # Only fills executed at or before T can be compared exactly: a fill on T+1 uses
+    # T+1's open, which legitimately differs between the worlds.
+    a, b = (f[f["timestamp"] <= t_cut] for f in (a, b))
+    pd.testing.assert_frame_equal(a, b)
+
+
 def test_broker_volatility_excludes_todays_close() -> None:
     closes = random_walk(30, seed=3)
     handler = DataHandler({"AAA": make_bars(closes)})
