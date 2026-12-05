@@ -308,3 +308,95 @@ def download(
     bars = load_bars(symbols, start, end, make_source("yahoo"))
     for t, df in bars.items():
         typer.echo(f"{t:6s} {len(df):5d} bars  {df.index[0].date()} -> {df.index[-1].date()}")
+
+
+@app.command()
+def walkforward(
+    strategy: Annotated[
+        str, typer.Option("--strategy", "-s", help="Strategy name.")
+    ] = "sma_crossover",
+    tickers: Tickers = None,
+    universe: Universe = None,
+    start: Start = "2015-01-01",
+    end: End = "2024-12-31",
+    grid: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--grid",
+            "-g",
+            help="Search values as key=v1,v2,... (repeatable). Default: built-in grid.",
+        ),
+    ] = None,
+    objective: Annotated[str, typer.Option(help="In-sample objective to maximise.")] = "sharpe",
+    train_bars: Annotated[int, typer.Option(help="In-sample window length (bars).")] = 504,
+    test_bars: Annotated[int, typer.Option(help="Out-of-sample window length (bars).")] = 126,
+    anchored: Annotated[bool, typer.Option("--anchored", help="Expanding train window.")] = False,
+    capital: Capital = 100_000.0,
+    commission: Commission = "per_share",
+    commission_rate: CommissionRate = 0.005,
+    slippage: Slippage = "fixed",
+    slippage_bps: SlippageBps = 5.0,
+    no_costs: NoCosts = False,
+    benchmark: Benchmark = "SPY",
+    source: Source = "yahoo",
+    output: Output = Path("reports"),
+    report: Report = True,
+) -> None:
+    """Walk-forward optimisation: tune in-sample, evaluate out-of-sample, roll forward."""
+    from backtester.analytics.summary import compute_metrics, metrics_table
+    from backtester.analytics.walkforward import WalkForwardOptimizer, param_combinations
+    from backtester.api import warmup_start
+    from backtester.data.loader import load_bars, make_source
+    from backtester.reporting.html import build_comparison_html, write_html
+    from backtester.strategies.registry import create_strategy
+
+    symbols = _resolve_tickers(strategy, tickers, universe)
+    search: dict[str, list[str]] | None = None
+    if grid:
+        search = {}
+        for item in grid:
+            if "=" not in item:
+                raise typer.BadParameter(f"--grid must look like key=v1,v2 got '{item}'")
+            key, values = item.split("=", 1)
+            search[key.strip()] = [v.strip() for v in values.split(",") if v.strip()]
+    cfg = _build_config(
+        strategy, symbols, start, end, {}, capital, "percent", 0.95, commission,
+        commission_rate, slippage, slippage_bps, no_costs, None, None, None, False,
+        benchmark, source,
+    )  # fmt: skip
+
+    combos = param_combinations(strategy, search)
+    warmup = max(create_strategy(strategy, symbols, **c).warmup for c in combos)
+    needed = symbols + ([cfg.benchmark] if cfg.benchmark else [])
+    bars = load_bars(needed, warmup_start(start, warmup), end, make_source(source))
+
+    optimizer = WalkForwardOptimizer(cfg, bars, search, objective, train_bars, test_bars, anchored)
+    typer.echo(
+        f"Walk-forward {strategy}: {len(optimizer.windows)} windows x {len(combos)} parameter sets"
+    )
+    wf = optimizer.run()
+
+    table = wf.windows_table()
+    typer.echo("\n" + table.to_string(index=False, float_format=lambda v: f"{v:.2f}"))
+    columns = {"walk-forward OOS": wf.metrics}
+    results = {"walk-forward OOS": wf.stitched}
+    if wf.benchmark is not None:
+        bench = compute_metrics(wf.benchmark)
+        columns[f"buy&hold {cfg.benchmark}"] = {k: bench.get(k, float("nan")) for k in wf.metrics}
+        results[f"buy&hold {cfg.benchmark}"] = wf.benchmark
+    typer.echo("\nStitched out-of-sample performance\n")
+    typer.echo(metrics_table(columns).to_string())
+    if report:
+        html = build_comparison_html(
+            results,
+            columns,
+            title=f"Walk-forward: {strategy}",
+            subtitle=(
+                f"{', '.join(symbols)} | objective={objective} | train={train_bars} bars, "
+                f"test={test_bars} bars{' (anchored)' if anchored else ''}"
+            ),
+            extra_html=table.to_html(index=False, border=0, float_format=lambda v: f"{v:.2f}"),
+            extra_title="Windows (parameters chosen in-sample, scored out-of-sample)",
+        )
+        name = _slug("walkforward", strategy, _ticker_label(symbols, universe)) + ".html"
+        typer.echo(f"\nReport written to {write_html(html, output / name)}")
