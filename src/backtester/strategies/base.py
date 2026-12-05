@@ -39,6 +39,11 @@ class Strategy(ABC):
         self.tickers = [t.upper() for t in tickers]
         self.params: dict[str, Any] = dict(params)
 
+    @classmethod
+    def is_valid_params(cls, params: dict[str, Any]) -> bool:
+        """Whether a parameter combination is meaningful (used to prune grid searches)."""
+        return True
+
     @property
     def warmup(self) -> int:
         """Bars of history needed before the first meaningful signal.
