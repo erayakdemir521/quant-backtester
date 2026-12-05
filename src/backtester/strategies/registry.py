@@ -8,11 +8,19 @@ from typing import Any
 from backtester.strategies.base import Strategy
 from backtester.strategies.buy_and_hold import BuyAndHold
 from backtester.strategies.mean_reversion import MeanReversion
+from backtester.strategies.ml_strategy import MLDirectionStrategy
 from backtester.strategies.momentum import CrossSectionalMomentum
 from backtester.strategies.sma_crossover import SMACrossover
 
 STRATEGIES: dict[str, type[Strategy]] = {
-    cls.name: cls for cls in (SMACrossover, CrossSectionalMomentum, MeanReversion, BuyAndHold)
+    cls.name: cls
+    for cls in (
+        SMACrossover,
+        CrossSectionalMomentum,
+        MeanReversion,
+        MLDirectionStrategy,
+        BuyAndHold,
+    )
 }
 
 
